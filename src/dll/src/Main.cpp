@@ -392,7 +392,7 @@ HRESULT __stdcall CoCreateInstanceHook(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWO
 		auto hr = E_NOINTERFACE; //CLASS_E_CLASSNOTAVAILABLE;
 		auto process = true;
 
-		if(rclsid == IID_FileExplorerContextMenu /*&& riid == {706461D1-AC5F-4730-BFE3-CAC6CAD5EF5E}*/)
+		if(rclsid == IID_FileExplorerContextMenu || rclsid == IID_FileExplorerContextMenu2 /*&& riid == {706461D1-AC5F-4730-BFE3-CAC6CAD5EF5E}*/)
 		{
 			if(_initializer.cache->settings.priority)
 			{
@@ -506,7 +506,7 @@ HRESULT __stdcall CoCreateInstanceHook(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWO
 STDAPI WINAPI DllGetClassObjectHook(REFCLSID rclsid, _In_ REFIID riid, LPVOID *ppv)
 {
 	auto hr = CLASS_E_CLASSNOTAVAILABLE;
-	if(IID_FileExplorerContextMenu == rclsid/* || rclsid == IID_FileExplorerCommandBar*/)
+	if(IID_FileExplorerContextMenu == rclsid || IID_FileExplorerContextMenu2 == rclsid/* || rclsid == IID_FileExplorerCommandBar*/)
 		return hr;
 	hr = _DllGetClassObject.invoke(rclsid, riid, ppv);
 	return hr;
