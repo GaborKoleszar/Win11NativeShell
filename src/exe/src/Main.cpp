@@ -153,9 +153,6 @@ bool SetPermissions(HKEY root, const wchar_t *subkey, REGSAM reg_view = KEY_WOW6
 			if(::AllocateAndInitializeSid(&sia, 1, SECURITY_LOCAL_SYSTEM_RID, 0, 0, 0, 0, 0, 0, 0, &pSid))
 				sid.push_back(pSid);
 
-			if(::AllocateAndInitializeSid(&sia, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_USERS, 0, 0, 0, 0, 0, 0, &pSid))
-				sid.push_back(pSid);
-
 			ea.resize(sid.size());
 
 			for(size_t i = 0; i < sid.size(); i++)
