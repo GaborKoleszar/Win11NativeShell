@@ -11,9 +11,13 @@
 // localization
 $loc_path='imports\lang\'
 import lang loc_path + "en.nss"
+// full locale name first (pt-BR), then the language alone (it-IT -> it)
+$loc_base=str.sub(sys.lang, 0, str.find(sys.lang, "-"))
 import lang if(path.exists(loc_path + sys.lang + ".nss"),
                loc_path + sys.lang + ".nss",
-               loc_path + "en.nss")
+               if(path.exists(loc_path + loc_base + ".nss"),
+                  loc_path + loc_base + ".nss",
+                  loc_path + "en.nss"))
 
 // or import lang 'imports/lang/en.nss'
 

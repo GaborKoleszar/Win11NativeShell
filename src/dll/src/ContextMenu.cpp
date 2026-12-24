@@ -995,6 +995,7 @@ namespace Nilesoft
 					
 					m_sub->owner = mii;
 					m_sub->std_items = &item->items;
+					m_sub->std_owner = item;
 
 					string path;
 					if(!mii->path.empty())
@@ -1096,12 +1097,14 @@ namespace Nilesoft
 			MenuItemInfo *owner = nullptr;
 			if(menu->is_main)
 			{
+				refresh_system_submenus(__system_menu_tree);
 				menu->dynamics = _cache->dynamic.items;
 				menu->std_items = &__system_menu_tree->items;
 			}
 			else
 			{
 				owner = menu->owner;
+				refresh_system_submenu_item(menu->std_owner);
 			}
 			
 			prepare_system_items(_system_items, menu);
@@ -1354,6 +1357,19 @@ namespace Nilesoft
 					if(items.back()->is_sep_after())
 						items.back()->separator &= ~(int)Separator::Bottom;
 					break;
+				}
+			}
+
+			// remove leading separators
+			{
+				size_t leading = 0;
+				while(leading < items.size() && items[leading]->is_separator())
+					leading++;
+				if(leading > 0)
+				{
+					if(leading < items.size() && items[leading]->is_sep_before())
+						items[leading]->separator &= ~(int)Separator::Top;
+					items.erase(items.begin(), items.begin() + leading);
 				}
 			}
 
@@ -4218,6 +4234,7 @@ namespace Nilesoft
 			auto itmes_count = ::GetMenuItemCount(hMenu);
 
 			menu->items.reserve(itmes_count);
+			menu->source_count = itmes_count;
 
 			for(int i = 0; i < itmes_count; i++)
 			{
@@ -4256,6 +4273,7 @@ namespace Nilesoft
 					else
 					{
 						item->type = mii.hSubMenu != nullptr;
+						item->source_handle = mii.hSubMenu;
 						item->disabled = mii.fState & MFS_DISABLED;
 						item->checked = mii.fState & MFS_CHECKED;
 						item->radio_check = mii.fType & MFT_RADIOCHECK;
@@ -4298,6 +4316,7 @@ namespace Nilesoft
 												if(!item->disabled)
 												{
 													found_duplicate = 2;
+													menu->source_items[itemPtr->hash] = itemPtr;
 													menu->items[indexof] = item.release();
 												}
 											}
@@ -4330,9 +4349,108 @@ namespace Nilesoft
 							__map_system_menu[sub_path.hash()] = itemPtr;
 						}
 
+						if(item->hash)
+							menu->source_items.try_emplace(item->hash, itemPtr);
+
 						menu->items.push_back(item.release());
 					}
 				}
+			}
+		}
+
+		// shell32 fills some submenus (e.g. "SendTo") lazily, after QueryContextMenu, so the
+		// snapshot taken at Initialize() time can be incomplete. If the native menu has grown
+		// since it was read, add the new items. Existing items are kept: modify rules may have
+		// hidden or moved them, and other lists hold pointers to them.
+		void ContextMenu::refresh_system_submenu_item(menuitem_t *item)
+		{
+			if(!item || !item->is_menu())
+				return;
+
+			if(!item->source_handle || !::IsMenu(item->source_handle))
+				return;
+
+			if(::GetMenuItemCount(item->source_handle) <= item->source_count)
+				return;
+
+			auto create = [&]()
+			{
+				auto m = new menuitem_t;
+				__retired_system_items.push_back(m);
+				m->type = item->type;
+				m->hash = item->hash;
+				m->ui = item->ui;
+				m->name = item->name;
+				m->title = item->title;
+				m->path = item->path;
+				return m;
+			};
+
+			auto fresh = create();
+			auto added = create();
+
+			// Reading registers submenus by path; the ones already in use must win.
+			const auto known_menus = __map_system_menu;
+			build_system_menuitems(item->source_handle, fresh, false);
+			for(const auto &[key, value] : known_menus)
+			{
+				if(value)
+					__map_system_menu[key] = value;
+			}
+
+			item->source_count = fresh->source_count;
+
+			std::vector<menuitem_t *> unused;
+			for(auto child : fresh->items)
+			{
+				if(child->is_separator() || !child->hash)
+				{
+					unused.push_back(child);
+				}
+				else if(auto it = item->source_items.find(child->hash); it != item->source_items.end())
+				{
+					// the native menu may have been rebuilt with other ids
+					it->second->wid = child->wid;
+					it->second->dwItemData = child->dwItemData;
+					it->second->source_handle = child->source_handle;
+					unused.push_back(child);
+				}
+				else
+				{
+					item->source_items[child->hash] = child;
+					added->items.push_back(child);
+				}
+			}
+			fresh->items.swap(unused);
+
+			if(_settings.modify_items.enabled)
+			{
+				build_main_system_menuitems(added);
+				_context._this = nullptr;
+			}
+
+			for(auto child : added->items)
+			{
+				child->parent = item;
+				item->items.push_back(child);
+			}
+			added->items.clear();
+		}
+
+		void ContextMenu::refresh_system_submenus(menuitem_t *menu)
+		{
+			if(!menu)
+				return;
+
+			// by index: a modify rule may move a new item into this very list
+			for(size_t i = 0; i < menu->items.size(); i++)
+			{
+				auto item = menu->items[i];
+				if(!item || !item->is_menu())
+					continue;
+
+				refresh_system_submenu_item(item);
+				refresh_system_submenus(item);
 			}
 		}
 
@@ -4545,6 +4663,10 @@ namespace Nilesoft
 				_tip.destroy();
 
 				delete __system_menu_tree;
+
+				for(auto item : __retired_system_items)
+					delete item;
+				__retired_system_items.clear();
 
 				__trace(L"ContextMenu.Uninitialized");
 				_uninitialized = true;
@@ -4934,8 +5056,8 @@ namespace Nilesoft
 							long x = rect.left + (rect.width() / 2) - (size.cx / 2);
 							long y = rect.top - size.cy - ctx->dpi(10);
 
-							if(x < 0) x = 0;
-							if(y < 0) y = rect.bottom + ctx->dpi(10);
+							if(x < ctx->_rcMonitor.left) x = ctx->_rcMonitor.left;
+							if(y < ctx->_rcMonitor.top) y = rect.bottom + ctx->dpi(10);
 
 							if((x + size.cx) > ctx->_rcMonitor.right)
 								x = ctx->_rcMonitor.right - size.cx;
@@ -5819,13 +5941,13 @@ namespace Nilesoft
 
 							if(wnd->has_scroll)
 							{
-								wp->y = (ctx->_rcMonitor.height() - wnd->height) / 2;
+								wp->y = ctx->_rcMonitor.top + ((ctx->_rcMonitor.height() - wnd->height) / 2);
 							}
 							else if((wnd->height + 100) > (ctx->_rcMonitor.height() / 2))
 							{
 								//wp->y -= 50;
 							}
-							else if((wp->y + wnd->height) > (ctx->_rcMonitor.height() - ctx->dpi(40)))
+							else if((wp->y + wnd->height) > (ctx->_rcMonitor.bottom - ctx->dpi(40)))
 							{
 								//wp->y -= ctx->dpi(40);
 								//wp->y /= 2;

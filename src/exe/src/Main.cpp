@@ -153,9 +153,6 @@ bool SetPermissions(HKEY root, const wchar_t *subkey, REGSAM reg_view = KEY_WOW6
 			if(::AllocateAndInitializeSid(&sia, 1, SECURITY_LOCAL_SYSTEM_RID, 0, 0, 0, 0, 0, 0, 0, &pSid))
 				sid.push_back(pSid);
 
-			if(::AllocateAndInitializeSid(&sia, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_USERS, 0, 0, 0, 0, 0, 0, &pSid))
-				sid.push_back(pSid);
-
 			ea.resize(sid.size());
 
 			for(size_t i = 0; i < sid.size(); i++)
@@ -186,10 +183,10 @@ bool SetPermissions(HKEY root, const wchar_t *subkey, REGSAM reg_view = KEY_WOW6
 }
 
 //RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND
-void disable_modern(bool _register)
+void disable_modern(const IID &clsid, bool _register)
 {
 	string k;
-	k.format(L"CLSID\\%s", string::ToString(IID_FileExplorerContextMenu, 2).c_str());
+	k.format(L"CLSID\\%s", string::ToString(clsid, 2).c_str());
 	auto setval = [=](auto reg)->LSTATUS
 	{
 		auto_regkey key{};
@@ -232,6 +229,14 @@ void disable_modern(bool _register)
 	else if(S_OK == hres && treatAs == IID_ContextMenu)
 		hres = ::CoTreatAsClass(IID_WindowsUIFileExplorer, GUID_NULL);
 	*/
+}
+
+// The second class only exists on builds that ship the redesigned menu;
+// where it is missing the key fails to open and nothing is changed.
+void disable_modern(bool _register)
+{
+	disable_modern(IID_FileExplorerContextMenu, _register);
+	disable_modern(IID_FileExplorerContextMenu2, _register);
 }
 
 //printf("Please wait shell we'll process your command \n");
