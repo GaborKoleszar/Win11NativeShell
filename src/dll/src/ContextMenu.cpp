@@ -4234,6 +4234,7 @@ namespace Nilesoft
 			auto itmes_count = ::GetMenuItemCount(hMenu);
 
 			menu->items.reserve(itmes_count);
+			menu->source_count = itmes_count;
 
 			for(int i = 0; i < itmes_count; i++)
 			{
@@ -4315,6 +4316,7 @@ namespace Nilesoft
 												if(!item->disabled)
 												{
 													found_duplicate = 2;
+													menu->source_items[itemPtr->hash] = itemPtr;
 													menu->items[indexof] = item.release();
 												}
 											}
@@ -4347,15 +4349,19 @@ namespace Nilesoft
 							__map_system_menu[sub_path.hash()] = itemPtr;
 						}
 
+						if(item->hash)
+							menu->source_items.try_emplace(item->hash, itemPtr);
+
 						menu->items.push_back(item.release());
 					}
 				}
 			}
 		}
 
-		// shell32 fills some submenus (e.g. "SendTo") lazily, after QueryContextMenu.
-		// Our snapshot taken at Initialize() time can therefore be incomplete.
-		// Re-snapshot any submenu whose native source menu already has more items.
+		// shell32 fills some submenus (e.g. "SendTo") lazily, after QueryContextMenu, so the
+		// snapshot taken at Initialize() time can be incomplete. If the native menu has grown
+		// since it was read, add the new items. Existing items are kept: modify rules may have
+		// hidden or moved them, and other lists hold pointers to them.
 		void ContextMenu::refresh_system_submenu_item(menuitem_t *item)
 		{
 			if(!item || !item->is_menu())
@@ -4364,20 +4370,71 @@ namespace Nilesoft
 			if(!item->source_handle || !::IsMenu(item->source_handle))
 				return;
 
-			const auto source_count = ::GetMenuItemCount(item->source_handle);
-			const auto snapshot_count = static_cast<int>(item->items.size());
-
-			if(source_count <= snapshot_count)
+			if(::GetMenuItemCount(item->source_handle) <= item->source_count)
 				return;
 
-			for(auto child : item->items)
-				delete child;
-			item->items.clear();
+			auto create = [&]()
+			{
+				auto m = new menuitem_t;
+				__retired_system_items.push_back(m);
+				m->type = item->type;
+				m->hash = item->hash;
+				m->ui = item->ui;
+				m->name = item->name;
+				m->title = item->title;
+				m->path = item->path;
+				return m;
+			};
 
-			build_system_menuitems(item->source_handle, item, false);
+			auto fresh = create();
+			auto added = create();
 
-			_log.info(L"[FIX] refetch '%s' snapshot=%d now=%d",
-					  item->title.c_str(), snapshot_count, static_cast<int>(item->items.size()));
+			// Reading registers submenus by path; the ones already in use must win.
+			const auto known_menus = __map_system_menu;
+			build_system_menuitems(item->source_handle, fresh, false);
+			for(const auto &[key, value] : known_menus)
+			{
+				if(value)
+					__map_system_menu[key] = value;
+			}
+
+			item->source_count = fresh->source_count;
+
+			std::vector<menuitem_t *> unused;
+			for(auto child : fresh->items)
+			{
+				if(child->is_separator() || !child->hash)
+				{
+					unused.push_back(child);
+				}
+				else if(auto it = item->source_items.find(child->hash); it != item->source_items.end())
+				{
+					// the native menu may have been rebuilt with other ids
+					it->second->wid = child->wid;
+					it->second->dwItemData = child->dwItemData;
+					it->second->source_handle = child->source_handle;
+					unused.push_back(child);
+				}
+				else
+				{
+					item->source_items[child->hash] = child;
+					added->items.push_back(child);
+				}
+			}
+			fresh->items.swap(unused);
+
+			if(_settings.modify_items.enabled)
+			{
+				build_main_system_menuitems(added);
+				_context._this = nullptr;
+			}
+
+			for(auto child : added->items)
+			{
+				child->parent = item;
+				item->items.push_back(child);
+			}
+			added->items.clear();
 		}
 
 		void ContextMenu::refresh_system_submenus(menuitem_t *menu)
@@ -4385,8 +4442,10 @@ namespace Nilesoft
 			if(!menu)
 				return;
 
-			for(auto item : menu->items)
+			// by index: a modify rule may move a new item into this very list
+			for(size_t i = 0; i < menu->items.size(); i++)
 			{
+				auto item = menu->items[i];
 				if(!item || !item->is_menu())
 					continue;
 
@@ -4604,6 +4663,10 @@ namespace Nilesoft
 				_tip.destroy();
 
 				delete __system_menu_tree;
+
+				for(auto item : __retired_system_items)
+					delete item;
+				__retired_system_items.clear();
 
 				__trace(L"ContextMenu.Uninitialized");
 				_uninitialized = true;

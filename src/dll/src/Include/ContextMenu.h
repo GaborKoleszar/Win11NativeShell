@@ -93,6 +93,8 @@ namespace Nilesoft
 			ULONG_PTR dwItemData = 0;
 			HBITMAP image = nullptr;
 			HMENU source_handle = nullptr;
+			int source_count = 0; // items in the native menu when it was last read
+			std::unordered_map<uint32_t, menuitem_t *> source_items; // not owned, by title hash
 			menuitem_t *parent = nullptr;
 			string path;
 			Position position = Position::Auto;
@@ -703,6 +705,7 @@ plutovg_move_to(pluto, start.x, start.y);
 			std::unordered_map<uint32_t, menuitem_t *> __map_system_menu;
 
 			std::vector<menuitem_t *> __movable_system_items;
+			std::vector<menuitem_t *> __retired_system_items; // superseded re-reads, freed with the tree
 
 		public:// functions
 
